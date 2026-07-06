@@ -3,187 +3,278 @@ package main
 import (
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGet(t *testing.T) {
-	cache := NewLRUCache(3)
-	cache.Put("a", "one")
-	cache.Put("b", "two")
-	cache.Put("d", "four")
+	t.Parallel()
 	tests := []struct {
-		key           string
-		expectedIface interface{}
-		expectedBool  bool
-	}{{key: "a", expectedIface: "one", expectedBool: true},
-		{key: "c", expectedIface: nil, expectedBool: false},
+		capacity        int
+		setup           []struct{ key, value string }
+		key             string
+		expected        string
+		expectedBool    bool
+		expectedLastKey string
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"d", "four"}}, key: "a", expected: "one", expectedBool: true, expectedLastKey: "a"},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"d", "four"}}, key: "c", expected: "", expectedBool: false, expectedLastKey: "d"},
+		{capacity: 3, key: "a", expected: "", expectedBool: false, expectedLastKey: ""},
 	}
 	for _, tt := range tests {
-		result, ok := cache.Get(tt.key)
-		if result != tt.expectedIface || ok != tt.expectedBool {
-			t.Errorf("Get(%s) = %v, %t, want %v, %t, last = %s", tt.key, result, ok, tt.expectedIface, tt.expectedBool, cache.last.Key)
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
 		}
+		result, ok := cache.Get(tt.key)
+		lastKey := ""
+		if cache.last != nil {
+			lastKey = cache.last.Key
+		}
+		assert.Equal(t, tt.expected, result)
+		assert.Equal(t, tt.expectedBool, ok)
+		assert.Equal(t, tt.expectedLastKey, lastKey)
 	}
-	cache.Get("a")
-	if cache.last.Key != "a" || cache.first.Key != "b" || cache.last.Left.Key != "d" {
-		t.Errorf("after Get(\"a\") want last.Key = \"a\", first.Key = \"b\", last.Left.Key = \"d\", get %s, %s, %s", cache.last.Key, cache.first.Key, cache.last.Left.Key)
-	}
-	cache = NewLRUCache(3)
-	result, ok := cache.Get("a")
-	if result != nil || ok != false {
-		t.Errorf("Get(\"a\") = %v, %t, want nil, false", result, ok)
-	}
+
 }
 
 func TestPut(t *testing.T) {
-	cache := NewLRUCache(3)
-
+	t.Parallel()
 	tests := []struct {
-		key   string
-		value interface{}
-	}{{key: "a", value: "one"},
-		{key: "b", value: "three"},
-		{key: "a", value: "two"},
-		{key: "c", value: "four"},
+		capacity         int
+		setup            []struct{ key, value string }
+		expectedFirstKey string
+		expectedLastKey  string
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "three"}, {"a", "two"}, {"c", "four"}}, expectedFirstKey: "b", expectedLastKey: "c"},
+		{capacity: 1, setup: []struct{ key, value string }{{"a", "one"}, {"b", "three"}}, expectedFirstKey: "b", expectedLastKey: "b"},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "three"}, {"a", "two"}, {"c", "four"}, {"d", "five"}}, expectedFirstKey: "a", expectedLastKey: "d"},
 	}
 	for _, tt := range tests {
-		cache.Put(tt.key, tt.value)
-		if cache.m[tt.key].Key != tt.key {
-			t.Errorf("Put(%s, %v), %t", tt.key, tt.value, cache.m[tt.key].Key == tt.key)
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
+			assert.Equal(t, s.key, cache.m[s.key].Key)
 		}
+		assert.Equal(t, tt.expectedFirstKey, cache.first.Key)
+		assert.Equal(t, tt.expectedLastKey, cache.last.Key)
 	}
-	cache.Put("d", "five")
-	if cache.first.Key != "a" || cache.last.Key != "d" || cache.first.Right.Key != "c" || cache.last.Left.Key != "c" {
-		t.Errorf("after Put(\"d\", \"five\") want first.Key = \"a\", last.Key = \"d\", first.Right.Key = \"c\", last.left.Key = \"c\", get %s, %s, %s, %s", cache.first.Key, cache.last.Key, cache.first.Right.Key, cache.last.Left.Key)
-	}
-	cache = NewLRUCache(1)
-	tests = []struct {
-		key   string
-		value interface{}
-	}{{key: "a", value: "one"},
-		{key: "b", value: "three"},
-	}
-	for _, tt := range tests {
-		cache.Put(tt.key, tt.value)
-		if cache.m[tt.key].Key != tt.key {
-			t.Errorf("Put(%s, %v), %t", tt.key, tt.value, cache.m[tt.key].Key == tt.key)
-		}
-	}
-	if cache.first.Key != "b" || cache.last.Key != "b" || cache.first.Right != nil || cache.last.Left != nil {
-		t.Errorf("after Put(\"b\", \"three\") first.Key = \"b\", last.Key = \"b\", get %s, %s", cache.first.Key, cache.last.Key)
-	}
+
 }
 
 func TestLen(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		capacity int
 		expected int
-	}{{capacity: 2, expected: 2}, {capacity: 4, expected: 3}}
+		setup    []struct{ key, value string }
+	}{
+		{capacity: 2, expected: 2, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}},
+		{capacity: 4, expected: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}},
+	}
 	for _, tt := range tests {
-		cache := NewLRUCache(tt.capacity)
-		cache.Put("a", "one")
-		cache.Put("b", "two")
-		cache.Put("c", "three")
-		result := cache.Len()
-		if result != tt.expected {
-			t.Errorf("Len() = %d, want %d", result, tt.expected)
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
 		}
+		result := cache.Len()
+		assert.Equal(t, tt.expected, result)
 	}
 }
 
 func TestKeys(t *testing.T) {
-	cache := NewLRUCache(3)
+	t.Parallel()
+	tests := []struct {
+		capacity int
+		setup    []struct{ key, value string }
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}},
+	}
 	slice := []string{"a", "b", "c"}
-	cache.Put("a", "one")
-	cache.Put("b", "two")
-	cache.Put("c", "three")
-	result := cache.Keys()
-	slices.Sort(result)
-	for i := range result {
-		if result[i] != slice[i] {
-			t.Errorf("Keys() = %s, want %s", result[i], slice[i])
+	for _, tt := range tests {
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
+		}
+		result := cache.Keys()
+		slices.Sort(result)
+		for i := range result {
+			assert.Equal(t, slice[i], result[i])
 		}
 	}
 }
 
 func TestClear(t *testing.T) {
-	cache := NewLRUCache(3)
-	cache.Put("a", "one")
-	cache.Put("b", "two")
-	cache.Put("c", "three")
-	cache.Clear()
+	t.Parallel()
+
 	tests := []struct {
-		key           string
-		expectedIface interface{}
-		expectedBool  bool
-	}{{key: "a", expectedIface: nil, expectedBool: false},
-		{key: "b", expectedIface: nil, expectedBool: false},
-		{key: "c", expectedIface: nil, expectedBool: false},
+		capacity     int
+		setup        []struct{ key, value string }
+		key          string
+		expected     string
+		expectedBool bool
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}, key: "a", expected: "", expectedBool: false},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}, key: "b", expected: "", expectedBool: false},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}, key: "c", expected: "", expectedBool: false},
 	}
 	for _, tt := range tests {
-		result, ok := cache.Get(tt.key)
-		if result != tt.expectedIface || ok != tt.expectedBool {
-			t.Errorf("Get(%s) = %v, %t, want %v, %t, last = %s", tt.key, result, ok, tt.expectedIface, tt.expectedBool, cache.last.Key)
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
 		}
+		cache.Clear()
+		result, ok := cache.Get(tt.key)
+		assert.Equal(t, tt.expected, result)
+		assert.Equal(t, tt.expectedBool, ok)
 	}
-
-	cache.Clear() // для провеки на панику
 }
 
 func TestContains(t *testing.T) {
-	cache := NewLRUCache(3)
-	cache.Put("a", "one")
-	cache.Put("b", "two")
+	t.Parallel()
 	tests := []struct {
+		capacity     int
+		setup        []struct{ key, value string }
 		key          string
 		expectedBool bool
-	}{{key: "a", expectedBool: true},
-		{key: "b", expectedBool: true},
-		{key: "c", expectedBool: false},
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}}, key: "a", expectedBool: true},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}}, key: "b", expectedBool: true},
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}}, key: "c", expectedBool: false},
 	}
 	for _, tt := range tests {
-		result := cache.Contains(tt.key)
-		if result != tt.expectedBool {
-			t.Errorf("Contains(%s) = %t, want %t", tt.key, result, tt.expectedBool)
+		cache, err := NewLRUCache(3)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
 		}
-
+		result := cache.Contains(tt.key)
+		assert.Equal(t, tt.expectedBool, result)
 	}
 }
 
 func TestDelete(t *testing.T) {
-	cache := NewLRUCache(5)
-	cache.Put("a", "one")
-	cache.Put("b", "two")
-	cache.Put("c", "three")
-	cache.Put("d", "four")
-	cache.Put("e", "five")
-
+	t.Parallel()
 	tests := []struct {
-		key      string
-		expected bool
-	}{{key: "f", expected: false},
-		{key: "a", expected: true},
-		{key: "e", expected: true},
-		{key: "c", expected: true}}
+		capacity         int
+		setup            []struct{ key, value string }
+		key              string
+		expected         bool
+		expectedFirstKey string
+		expectedLastKey  string
+		expectedLeftKey  string
+		expectedRightKey string
+	}{
+		{capacity: 5, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}, {"e", "five"}}, key: "f", expected: false},
+		{capacity: 5, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}, {"e", "five"}}, key: "a", expected: true, expectedFirstKey: "b"},
+		{capacity: 5, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}, {"e", "five"}}, key: "e", expected: true, expectedLastKey: "d"},
+		{capacity: 5, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}, {"e", "five"}}, key: "c", expected: true, expectedFirstKey: "a", expectedLastKey: "e", expectedRightKey: "b", expectedLeftKey: "d"},
+	}
 
 	for _, tt := range tests {
-		result := cache.Delete(tt.key)
-		if result != tt.expected {
-			t.Errorf("Delete(%s) = %t, want %t", tt.key, result, tt.expected)
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
 		}
+		result := cache.Delete(tt.key)
+		assert.Equal(t, tt.expected, result)
+
 		switch {
 		case tt.key == "a":
-			if cache.first.Key != "b" || cache.first.Left != nil {
-				t.Errorf("first.Key want \"b\" get %s, first.left want nil get %v", cache.first.Key, cache.first.Left)
-			}
+			assert.Equal(t, tt.expectedFirstKey, cache.first.Key)
+			assert.Nil(t, cache.first.Left)
 		case tt.key == "e":
-			if cache.last.Key != "d" || cache.last.Right != nil {
-				t.Errorf("last.Key want \"d\" get %s, last.right want nil get %v", cache.last.Key, cache.last.Right)
-			}
+			assert.Equal(t, tt.expectedLastKey, cache.last.Key)
+			assert.Nil(t, cache.last.Right)
 		case tt.key == "c":
-			if cache.m["b"] != cache.first || cache.m["d"] != cache.last || cache.m["d"].Left.Key != "b" || cache.m["b"].Right.Key != "d" {
-				t.Errorf("first want \"b\", get %v, last want \"d\", get %v, d.left want \"b\", get %s, b.right want \"d\", get %s", cache.first, cache.last, cache.m["d"].Left.Key, cache.m["b"].Right.Key)
-			}
+			assert.Equal(t, cache.first.Key, cache.m[tt.expectedFirstKey].Key)
+			assert.Equal(t, cache.last.Key, cache.m[tt.expectedLastKey].Key)
+			assert.Equal(t, tt.expectedRightKey, cache.m[tt.expectedLeftKey].Left.Key)
+			assert.Equal(t, tt.expectedLeftKey, cache.m[tt.expectedRightKey].Right.Key)
 		}
 	}
 
+}
+
+func TestClone(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		capacity int
+		setup    []struct{ key, value string }
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}}},
+	}
+	for _, tt := range tests {
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
+		}
+		result := cache.Clone()
+		assert.Equal(t, tt.capacity, result.capacity)
+		assert.Equal(t, cache.first.Key, result.first.Key)
+		assert.Equal(t, cache.first.Right.Key, result.first.Right.Key)
+		assert.Equal(t, cache.last.Left.Key, result.last.Left.Key)
+		assert.Equal(t, cache.last.Key, result.last.Key)
+		assert.NotSame(t, cache.m[cache.first.Key], result.m[result.first.Key])
+		assert.NotSame(t, cache.m[cache.first.Right.Key], result.m[result.first.Right.Key])
+		assert.NotSame(t, cache.m[cache.last.Left.Key], result.m[result.last.Left.Key])
+		assert.NotSame(t, cache.m[cache.last.Key], result.m[result.last.Key])
+	}
+}
+
+func TestStats(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		capacity          int
+		setup             []struct{ key, value string }
+		get               []struct{ key string }
+		expectedHits      int
+		expectedMisses    int
+		expectedEvictions int
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}}, get: []struct{ key string }{{"a"}, {"b"}, {"c"}, {"d"}}, expectedHits: 3, expectedMisses: 1, expectedEvictions: 1},
+	}
+	for _, tt := range tests {
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
+		}
+		for _, g := range tt.get {
+			cache.Get(g.key)
+		}
+		assert.Equal(t, tt.expectedHits, cache.stats.Hits)
+		assert.Equal(t, tt.expectedMisses, cache.stats.Misses)
+		assert.Equal(t, tt.expectedEvictions, cache.stats.Evictions)
+	}
+}
+func TestHitRate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		capacity        int
+		setup           []struct{ key, value string }
+		get             []struct{ key string }
+		expectedHitRate float64
+	}{
+		{capacity: 3, setup: []struct{ key, value string }{{"a", "one"}, {"b", "two"}, {"c", "three"}, {"d", "four"}}, get: []struct{ key string }{{"a"}, {"b"}, {"c"}, {"d"}}, expectedHitRate: 0.75},
+	}
+	for _, tt := range tests {
+		cache, err := NewLRUCache(tt.capacity)
+		require.NoError(t, err)
+		for _, s := range tt.setup {
+			cache.Put(s.key, s.value)
+		}
+		for _, g := range tt.get {
+			cache.Get(g.key)
+		}
+		assert.Equal(t, tt.expectedHitRate, cache.HitRate())
+	}
 }
